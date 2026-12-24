@@ -26,5 +26,19 @@
 
   "images": {
     "binding": "IMAGES"
+  },
+
+  // Serve on *.workers.dev (needed for the shoping-hub.bhanueatcharala.workers.dev URL)
+  "workers_dev": true,
+  "preview_urls": false,
+
+  "observability": {
+    "enabled": true
+  },
+
+  // Runtime env vars (publishable key is safe to commit; put real secrets in `wrangler secret put`)
+  "vars": {
+    "NEXT_PUBLIC_SUPABASE_URL": "https://yewgsimbuubipssahzoc.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_4FMJMr0o1sTWfUQdSvG73g_e5_0MZeg"
   }
 }

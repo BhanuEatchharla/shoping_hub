@@ -300,13 +300,14 @@ export default function AddressModal({
 
         {/* Action Buttons */}
 
-        <div className="grid grid-cols-2 gap-4 pt-4">
+        <div className="grid grid-cols-2 gap-4 pt-4 max-sm:gap-3">
           <Button
             type="button"
             variant="outline"
             onClick={handleClose}
             disabled={saving}
             fullWidth
+            className="max-sm:rounded-lg max-sm:px-3 max-sm:py-2 max-sm:text-[13px]"
           >
             Cancel
           </Button>
@@ -316,6 +317,7 @@ export default function AddressModal({
             loading={saving}
             disabled={saving}
             fullWidth
+            className="max-sm:rounded-lg max-sm:px-3 max-sm:py-2 max-sm:text-[13px] max-sm:shadow-sm max-sm:shadow-primary/30 max-sm:[&>span]:h-3.5 max-sm:[&>span]:w-3.5"
           >
             {saving
               ? "Saving..."

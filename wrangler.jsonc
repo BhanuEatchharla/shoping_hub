@@ -1,0 +1,44 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+
+  "name": "shoping-hub",
+
+  "main": ".open-next/worker.js",
+
+  "compatibility_date": "2025-04-01",
+
+  "compatibility_flags": [
+    "nodejs_compat",
+    "global_fetch_strictly_public"
+  ],
+
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "shoping-hub"
+    }
+  ],
+
+  "images": {
+    "binding": "IMAGES"
+  },
+
+  // Serve on *.workers.dev (needed for the shoping-hub.bhanueatcharala.workers.dev URL)
+  "workers_dev": true,
+  "preview_urls": false,
+
+  "observability": {
+    "enabled": true
+  },
+
+  // Runtime env vars (publishable key is safe to commit; put real secrets in `wrangler secret put`)
+  "vars": {
+    "NEXT_PUBLIC_SUPABASE_URL": "https://yewgsimbuubipssahzoc.supabase.co",
+    "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY": "sb_publishable_4FMJMr0o1sTWfUQdSvG73g_e5_0MZeg"
+  }
+}

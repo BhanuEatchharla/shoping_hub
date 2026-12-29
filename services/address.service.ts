@@ -4,9 +4,14 @@ import type {
   Address,
 } from "@/store/slices/authSlice";
 
+// ==========================================
+// DATABASE ADDRESS INTERFACE
+// ==========================================
+
 interface AddressRecord {
   id: string;
-  customer_id: number;
+  user_id: string;
+  customer_id: number | null;
   label: string;
   address: string;
   city: string;
@@ -16,7 +21,18 @@ interface AddressRecord {
   updated_at: string;
 }
 
-export type AddressInput = Omit<Address, "id">;
+// ==========================================
+// ADDRESS INPUT
+// ==========================================
+
+export type AddressInput = Omit<
+  Address,
+  "id"
+>;
+
+// ==========================================
+// ADDRESS ACTION
+// ==========================================
 
 type AddressAction =
   | "add"
@@ -24,7 +40,9 @@ type AddressAction =
   | "delete"
   | "default";
 
-// Convert database columns to frontend format
+// ==========================================
+// MAP DATABASE ADDRESS TO FRONTEND
+// ==========================================
 
 const mapAddress = (
   record: AddressRecord
@@ -44,59 +62,121 @@ const mapAddress = (
   };
 };
 
-// Retrieve saved addresses
+// ==========================================
+// GET LOGGED-IN CUSTOMER ID
+// ==========================================
 
-export const getCustomerAddresses =
-  async (): Promise<Address[]> => {
-    const supabase = createClient();
+const getAuthenticatedUserId = async (
+  expectedUserId?: string
+): Promise<string> => {
+  const supabase = createClient();
 
-    const { data, error } = await supabase
-      .from("customer_addresses")
-      .select("*")
-      .eq("customer_id", 1)
-      .order("is_default", {
-        ascending: false,
-      })
-      .order("created_at", {
-        ascending: false,
-      });
+  const {
+    data: { user },
+    error,
+  } = await supabase.auth.getUser();
 
-    if (error) {
-      console.error(
-        "Fetch addresses error:",
-        error
-      );
+  if (error) {
+    throw new Error(error.message);
+  }
 
-      throw new Error(
-        `[${error.code}] ${error.message}`
-      );
-    }
+  if (!user) {
+    throw new Error(
+      "Please log in to access your addresses."
+    );
+  }
 
-    return (data ?? []).map(mapAddress);
-  };
+  if (
+    expectedUserId &&
+    expectedUserId !== user.id
+  ) {
+    throw new Error(
+      "Your account has changed. Please try again."
+    );
+  }
 
-// Common address database operation
+  return user.id;
+};
+
+// ==========================================
+// FETCH CUSTOMER ADDRESSES
+// ==========================================
+
+export const getCustomerAddresses = async (
+  expectedUserId?: string,
+  signal?: AbortSignal
+): Promise<Address[]> => {
+  const supabase = createClient();
+
+  const userId =
+    await getAuthenticatedUserId(
+      expectedUserId
+    );
+
+  const query = supabase
+    .from("customer_addresses")
+    .select("*")
+    .eq("user_id", userId)
+    .order("is_default", {
+      ascending: false,
+    })
+    .order("created_at", {
+      ascending: false,
+    });
+
+  if (signal) {
+    query.abortSignal(signal);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    throw new Error(
+      `[${error.code || "ADDRESS_FETCH"}] ${
+        error.message
+      }`
+    );
+  }
+
+  return (
+    (data ?? []) as AddressRecord[]
+  ).map(mapAddress);
+};
+
+// ==========================================
+// COMMON ADDRESS OPERATION
+// ==========================================
 
 const manageAddress = async (
   action: AddressAction,
   id?: string,
-  address?: AddressInput
+  address?: AddressInput,
+  expectedUserId?: string
 ): Promise<Address[]> => {
   const supabase = createClient();
 
+  const userId =
+    await getAuthenticatedUserId(
+      expectedUserId
+    );
+
   const { data, error } = await supabase.rpc(
-    "manage_customer_address",
+    "manage_customer_address_v2",
     {
       p_action: action,
 
+      p_expected_user_id: userId,
+
       p_id: id ?? null,
 
-      p_label: address?.label.trim() ?? null,
+      p_label:
+        address?.label.trim() ?? null,
 
       p_address:
         address?.address.trim() ?? null,
 
-      p_city: address?.city.trim() ?? null,
+      p_city:
+        address?.city.trim() ?? null,
 
       p_pin_code:
         address?.pinCode.trim() ?? null,
@@ -107,58 +187,79 @@ const manageAddress = async (
   );
 
   if (error) {
-    console.error(
-      "Address operation error:",
-      error
-    );
-
     throw new Error(
-      `[${error.code}] ${error.message}`
+      `[${error.code || "ADDRESS_OPERATION"}] ${
+        error.message
+      }`
     );
   }
 
-  return ((data ?? []) as AddressRecord[])
-    .map(mapAddress);
+  return (
+    (data ?? []) as AddressRecord[]
+  ).map(mapAddress);
 };
 
-// Add address
+// ==========================================
+// ADD CUSTOMER ADDRESS
+// ==========================================
 
 export const createCustomerAddress = (
-  address: AddressInput
+  address: AddressInput,
+  userId?: string
 ): Promise<Address[]> => {
   return manageAddress(
     "add",
     undefined,
-    address
+    address,
+    userId
   );
 };
 
-// Edit address
+// ==========================================
+// UPDATE CUSTOMER ADDRESS
+// ==========================================
 
 export const updateCustomerAddress = (
   id: string,
-  address: AddressInput
+  address: AddressInput,
+  userId?: string
 ): Promise<Address[]> => {
   return manageAddress(
     "edit",
     id,
-    address
+    address,
+    userId
   );
 };
 
-// Delete address
+// ==========================================
+// DELETE CUSTOMER ADDRESS
+// ==========================================
 
 export const deleteCustomerAddress = (
-  id: string
+  id: string,
+  userId?: string
 ): Promise<Address[]> => {
-  return manageAddress("delete", id);
+  return manageAddress(
+    "delete",
+    id,
+    undefined,
+    userId
+  );
 };
 
-// Set default address
+// ==========================================
+// SET DEFAULT ADDRESS
+// ==========================================
 
 export const setCustomerDefaultAddress = (
-  id: string
+  id: string,
+  userId?: string
 ): Promise<Address[]> => {
-  return manageAddress("default", id);
+  return manageAddress(
+    "default",
+    id,
+    undefined,
+    userId
+  );
 };
-

@@ -3,6 +3,7 @@
 import {
   useEffect,
   useState,
+  type ReactNode,
 } from "react";
 
 import { useRouter } from "next/navigation";
@@ -17,19 +18,23 @@ import { useProfile } from "@/hooks/useProfile";
 
 import { useAddresses } from "@/hooks/useAddresses";
 
-// Client-side shell for the shop. `footer` is passed in from the server
-// layout so the Footer stays a Server Component (it uses "use cache").
+interface ShopShellProps {
+  children: ReactNode;
+  footer: ReactNode;
+}
+
 export default function ShopShell({
   children,
   footer,
-}: {
-  children: React.ReactNode;
-  footer: React.ReactNode;
-}) {
+}: ShopShellProps) {
   const router = useRouter();
 
   const isAuthenticated = useAppSelector(
     (state) => state.auth.isAuthenticated
+  );
+
+  const userId = useAppSelector(
+    (state) => state.auth.user?.id
   );
 
   const {
@@ -42,14 +47,18 @@ export default function ShopShell({
     error: addressError,
   } = useAddresses();
 
-  const [isReady, setIsReady] =
-    useState(false);
+  const [readyUserId, setReadyUserId] =
+    useState<string | null>(null);
 
   const [retryCount, setRetryCount] =
     useState(0);
 
+  // ========================================
+  // INITIALIZE AUTHENTICATED CUSTOMER
+  // ========================================
+
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (!isAuthenticated || !userId) {
       router.replace("/login");
 
       return;
@@ -58,35 +67,36 @@ export default function ShopShell({
     const controller = new AbortController();
 
     const initializeCustomer = async () => {
-      setIsReady(false);
+      await Promise.allSettled([
+        fetchProfile(controller.signal),
 
-      try {
-        await Promise.all([
-          fetchProfile(controller.signal),
+        fetchAddresses(controller.signal),
+      ]);
 
-          fetchAddresses(controller.signal),
-        ]);
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsReady(true);
-        }
+      if (!controller.signal.aborted) {
+        setReadyUserId(userId);
       }
     };
 
-    initializeCustomer();
+    void initializeCustomer();
 
     return () => {
       controller.abort();
     };
   }, [
     isAuthenticated,
+    userId,
     router,
     fetchProfile,
     fetchAddresses,
     retryCount,
   ]);
 
-  if (!isAuthenticated) {
+  // ========================================
+  // REDIRECT UNAUTHENTICATED USER
+  // ========================================
+
+  if (!isAuthenticated || !userId) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <p className="text-lg text-primary">
@@ -96,18 +106,15 @@ export default function ShopShell({
     );
   }
 
-  if (!isReady) {
+  // ========================================
+  // LOADING CUSTOMER INFORMATION
+  // ========================================
+
+  if (readyUserId !== userId) {
     return (
       <div
         role="status"
-        className="
-          flex min-h-screen
-          flex-col
-          items-center
-          justify-center
-          gap-4
-          bg-background
-        "
+        className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background"
       >
         <LoaderCircle
           size={42}
@@ -121,35 +128,40 @@ export default function ShopShell({
     );
   }
 
+  // ========================================
+  // SHOP LAYOUT
+  // ========================================
+
   return (
     <div className="flex min-h-screen flex-col bg-background">
-
       <Navbar />
+
+      {/* Profile and address errors */}
 
       {(profileError || addressError) && (
         <div
           role="alert"
-          className="
-            flex flex-wrap
-            items-center
-            justify-center
-            gap-4
-            bg-red-50
-            px-5 py-3
-            text-sm text-red-700
-          "
+          className="flex flex-wrap items-center justify-center gap-4 bg-red-50 px-5 py-3 text-sm text-red-700"
         >
-          <span>
-            {profileError || addressError}
-          </span>
+          <div>
+            {profileError && (
+              <p>{profileError}</p>
+            )}
+
+            {addressError && (
+              <p>{addressError}</p>
+            )}
+          </div>
 
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              setReadyUserId(null);
+
               setRetryCount(
                 (previous) => previous + 1
-              )
-            }
+              );
+            }}
             className="font-semibold underline"
           >
             Retry
@@ -157,9 +169,13 @@ export default function ShopShell({
         </div>
       )}
 
+      {/* Page Content */}
+
       <main className="flex-1">
         {children}
       </main>
+
+      {/* Footer */}
 
       {footer}
     </div>

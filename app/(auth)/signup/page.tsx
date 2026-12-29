@@ -1,6 +1,9 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import {
+  type FormEvent,
+  useState,
+} from "react";
 
 import Image from "next/image";
 import Link from "next/link";
@@ -10,8 +13,9 @@ import Button from "@/components/common/Button";
 import Input from "@/components/common/Input";
 
 import { useAppDispatch } from "@/store/hooks";
-
 import { login } from "@/store/slices/authSlice";
+
+import { signupUser } from "@/services/auth.service";
 
 interface SignupForm {
   fullName: string;
@@ -20,102 +24,72 @@ interface SignupForm {
   confirmPassword: string;
 }
 
-interface SignupErrors {
-  fullName?: string;
-  email?: string;
-  password?: string;
-  confirmPassword?: string;
-}
-
-const initialForm: SignupForm = {
-  fullName: "",
-  email: "",
-  password: "",
-  confirmPassword: "",
-};
+type SignupErrors = Partial<
+  Record<keyof SignupForm, string>
+>;
 
 export default function SignupPage() {
   const router = useRouter();
-
   const dispatch = useAppDispatch();
 
   const [formData, setFormData] =
-    useState<SignupForm>(initialForm);
+    useState<SignupForm>({
+      fullName: "",
+      email: "",
+      password: "",
+      confirmPassword: "",
+    });
 
   const [errors, setErrors] =
     useState<SignupErrors>({});
 
-  // Handle input changes
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
   const handleChange = (
     field: keyof SignupForm,
     value: string
   ) => {
-    setFormData((previous) => ({
-      ...previous,
+    setFormData((prev) => ({
+      ...prev,
       [field]: value,
     }));
 
-    setErrors((previous) => ({
-      ...previous,
+    setErrors((prev) => ({
+      ...prev,
       [field]: undefined,
-
-      ...(field === "password"
-        ? { confirmPassword: undefined }
-        : {}),
     }));
-  };
 
-  // Form validation
+    setError("");
+  };
 
   const validateForm = () => {
     const newErrors: SignupErrors = {};
 
-    const emailRegex =
-      /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-    // Full name validation
-
-    if (!formData.fullName.trim()) {
+    if (formData.fullName.trim().length < 3) {
       newErrors.fullName =
-        "Full name is required";
-    } else if (
-      formData.fullName.trim().length < 3
-    ) {
-      newErrors.fullName =
-        "Full name must contain at least 3 characters";
+        "Enter at least 3 characters";
     }
 
-    // Email validation
-
-    if (!formData.email.trim()) {
-      newErrors.email =
-        "Email address is required";
-    } else if (
-      !emailRegex.test(formData.email.trim())
+    if (
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(
+        formData.email.trim()
+      )
     ) {
       newErrors.email =
-        "Please enter a valid email address";
+        "Enter a valid email address";
     }
 
-    // Password validation
-
-    if (!formData.password) {
+    if (formData.password.length < 8) {
       newErrors.password =
-        "Password is required";
-    } else if (formData.password.length < 6) {
-      newErrors.password =
-        "Password must contain at least 6 characters";
+        "Password must contain at least 8 characters";
     }
-
-    // Confirm password validation
 
     if (!formData.confirmPassword) {
       newErrors.confirmPassword =
         "Please confirm your password";
     } else if (
-      formData.password !==
-      formData.confirmPassword
+      formData.password !== formData.confirmPassword
     ) {
       newErrors.confirmPassword =
         "Passwords do not match";
@@ -126,45 +100,44 @@ export default function SignupPage() {
     return Object.keys(newErrors).length === 0;
   };
 
-  // Create demo account
-
-  const handleSignup = (
+  const handleSignup = async (
     event: FormEvent<HTMLFormElement>
   ) => {
     event.preventDefault();
 
-    if (!validateForm()) {
-      return;
+    if (loading || !validateForm()) return;
+
+    try {
+      setLoading(true);
+      setError("");
+
+      const user = await signupUser(
+        formData.fullName,
+        formData.email,
+        formData.password
+      );
+
+      dispatch(
+        login({
+          user,
+          rememberMe: true,
+        })
+      );
+
+      router.replace("/");
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Unable to create an account."
+      );
+    } finally {
+      setLoading(false);
     }
-
-    const user = {
-      name: formData.fullName.trim(),
-
-      email: formData.email
-        .trim()
-        .toLowerCase(),
-
-      phone: "",
-    };
-
-    // Save profile and sign in through Redux
-
-    dispatch(
-      login({
-        user,
-        rememberMe: false,
-      })
-    );
-
-    // Redirect to Home page
-
-    router.replace("/");
   };
 
   return (
     <div className="grid min-h-screen grid-cols-1 bg-background lg:grid-cols-[46%_54%]">
-
-      {/* Left Side Image */}
 
       <div className="relative hidden min-h-screen overflow-hidden lg:block">
         <Image
@@ -177,8 +150,6 @@ export default function SignupPage() {
         />
       </div>
 
-      {/* Mobile Image */}
-
       <div className="relative h-52 w-full sm:h-64 lg:hidden">
         <Image
           src="/images/signup.webp"
@@ -190,16 +161,12 @@ export default function SignupPage() {
         />
       </div>
 
-      {/* Right Side Form */}
-
       <div className="flex items-center justify-center px-6 py-8 sm:px-12 lg:px-16 xl:px-20">
         <div className="animate-fade-up w-full max-w-[620px]">
 
-          {/* Shopify Logo */}
-
           <div className="mb-5 flex justify-center">
             <Image
-              src="/images/brand.webp"
+              src="/images/brand.png"
               alt="Shopify"
               width={280}
               height={96}
@@ -208,21 +175,23 @@ export default function SignupPage() {
             />
           </div>
 
-          {/* Page Heading */}
-
           <h1 className="mb-8 text-center font-heading text-4xl font-semibold tracking-tight text-black sm:text-5xl xl:text-6xl">
             Create your account
           </h1>
-
-          {/* Signup Form */}
 
           <form
             onSubmit={handleSignup}
             noValidate
             className="space-y-5"
           >
-
-            {/* Full Name */}
+            {error && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-600"
+              >
+                {error}
+              </p>
+            )}
 
             <Input
               id="fullName"
@@ -233,14 +202,9 @@ export default function SignupPage() {
               value={formData.fullName}
               error={errors.fullName}
               onChange={(event) =>
-                handleChange(
-                  "fullName",
-                  event.target.value
-                )
+                handleChange("fullName", event.target.value)
               }
             />
-
-            {/* Email Address */}
 
             <Input
               id="email"
@@ -251,14 +215,9 @@ export default function SignupPage() {
               value={formData.email}
               error={errors.email}
               onChange={(event) =>
-                handleChange(
-                  "email",
-                  event.target.value
-                )
+                handleChange("email", event.target.value)
               }
             />
-
-            {/* Password */}
 
             <Input
               id="password"
@@ -269,14 +228,9 @@ export default function SignupPage() {
               value={formData.password}
               error={errors.password}
               onChange={(event) =>
-                handleChange(
-                  "password",
-                  event.target.value
-                )
+                handleChange("password", event.target.value)
               }
             />
-
-            {/* Confirm Password */}
 
             <Input
               id="confirmPassword"
@@ -294,40 +248,32 @@ export default function SignupPage() {
               }
             />
 
-            {/* Create Account Button */}
-
             <div className="pt-4">
               <Button
                 type="submit"
                 fullWidth
+                loading={loading}
+                disabled={loading}
                 className="py-4 text-xl font-semibold md:text-2xl"
               >
-                Create account
+                {loading
+                  ? "Creating account..."
+                  : "Create account"}
               </Button>
             </div>
           </form>
 
-          {/* Login Navigation */}
-
           <div className="mt-7 text-center">
             <p className="text-base text-foreground md:text-xl">
               Already have an account?{" "}
-
               <Link
                 href="/login"
-                className="font-semibold text-primary transition-all duration-300 hover:underline hover:underline-offset-4"
+                className="font-semibold text-primary underline underline-offset-4"
               >
-                Log in.
+                Log in
               </Link>
             </p>
           </div>
-
-          {/* Demo Information */}
-
-          <p className="mt-4 text-center text-sm text-text-secondary">
-            Demo account. Use fictional details.
-            Passwords are not saved.
-          </p>
         </div>
       </div>
     </div>

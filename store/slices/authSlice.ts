@@ -3,6 +3,10 @@ import {
   type PayloadAction,
 } from "@reduxjs/toolkit";
 
+// ==========================================
+// ADDRESS INTERFACE
+// ==========================================
+
 export interface Address {
   id: string;
   label: string;
@@ -12,12 +16,21 @@ export interface Address {
   isDefault: boolean;
 }
 
+// ==========================================
+// USER INTERFACE
+// ==========================================
+
 export interface User {
+  id: string;
   name: string;
   email: string;
   phone: string;
   addresses?: Address[];
 }
+
+// ==========================================
+// AUTHENTICATION STATE
+// ==========================================
 
 export interface AuthState {
   user: User | null;
@@ -25,11 +38,39 @@ export interface AuthState {
   rememberMe: boolean;
 }
 
+// ==========================================
+// LOGIN PAYLOAD
+// ==========================================
+
+interface LoginPayload {
+  user: User;
+  rememberMe: boolean;
+}
+
+// ==========================================
+// PROFILE UPDATE PAYLOAD
+// ==========================================
+
+interface UpdateProfilePayload {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+}
+
+// ==========================================
+// INITIAL STATE
+// ==========================================
+
 const initialState: AuthState = {
   user: null,
   isAuthenticated: false,
   rememberMe: false,
 };
+
+// ==========================================
+// AUTH SLICE
+// ==========================================
 
 const authSlice = createSlice({
   name: "auth",
@@ -37,87 +78,139 @@ const authSlice = createSlice({
   initialState,
 
   reducers: {
-    // Existing demo login
+    // ======================================
+    // LOGIN AND SIGNUP
+    // ======================================
 
     login: (
       state,
-      action: PayloadAction<{
-        user: User;
-        rememberMe: boolean;
-      }>
+      action: PayloadAction<LoginPayload>
     ) => {
+      const { user, rememberMe } =
+        action.payload;
+
+      const existingUser = state.user;
+
+      const isSameUser =
+        existingUser?.id === user.id;
+
       state.user = {
-        ...action.payload.user,
-        addresses: [],
+        id: user.id,
+
+        name: isSameUser
+          ? existingUser?.name ?? user.name
+          : user.name,
+
+        email: user.email,
+
+        phone: isSameUser
+          ? existingUser?.phone ??
+            user.phone ??
+            ""
+          : user.phone ?? "",
+
+        addresses: isSameUser
+          ? existingUser?.addresses ?? []
+          : user.addresses ?? [],
       };
 
       state.isAuthenticated = true;
 
-      state.rememberMe =
-        action.payload.rememberMe;
+      state.rememberMe = rememberMe;
     },
 
-    // Logout
+    // ======================================
+    // LOGOUT
+    // ======================================
 
-    logout: (state) => {
-      state.isAuthenticated = false;
-
-      state.rememberMe = false;
+    logout: () => {
+      return initialState;
     },
 
-    // Update customer profile
+    // ======================================
+    // UPDATE CUSTOMER PROFILE
+    // ======================================
 
     updateProfile: (
       state,
-      action: PayloadAction<{
-        name: string;
-        email: string;
-        phone: string;
-      }>
+      action: PayloadAction<UpdateProfilePayload>
     ) => {
-      if (state.user) {
-        state.user.name = action.payload.name;
-
-        state.user.email = action.payload.email;
-
-        state.user.phone = action.payload.phone;
+      if (
+        !state.user ||
+        state.user.id !== action.payload.id
+      ) {
+        return;
       }
+
+      state.user.name =
+        action.payload.name;
+
+      state.user.email =
+        action.payload.email;
+
+      state.user.phone =
+        action.payload.phone;
     },
 
-    // Store addresses retrieved from Supabase
+    // ======================================
+    // STORE CUSTOMER ADDRESSES
+    // ======================================
 
     setAddresses: (
       state,
       action: PayloadAction<Address[]>
     ) => {
-      if (state.user) {
-        state.user.addresses = action.payload;
+      if (!state.user) {
+        return;
       }
+
+      state.user.addresses =
+        action.payload;
     },
 
-    // Restore existing demo session
+    // ======================================
+    // RESTORE AUTHENTICATED USER
+    // ======================================
 
     restoreAuth: (
       state,
       action: PayloadAction<AuthState>
     ) => {
-      const user = action.payload.user;
+      const {
+        user,
+        isAuthenticated,
+        rememberMe,
+      } = action.payload;
 
-      state.user = user
-        ? {
-            ...user,
-            addresses: [],
-          }
-        : null;
+      if (
+        !user?.id ||
+        !isAuthenticated
+      ) {
+        return initialState;
+      }
 
-      state.isAuthenticated =
-        action.payload.isAuthenticated;
+      state.user = {
+        id: user.id,
 
-      state.rememberMe =
-        action.payload.rememberMe;
+        name: user.name,
+
+        email: user.email,
+
+        phone: user.phone ?? "",
+
+        addresses: user.addresses ?? [],
+      };
+
+      state.isAuthenticated = true;
+
+      state.rememberMe = rememberMe;
     },
   },
 });
+
+// ==========================================
+// EXPORT ACTIONS
+// ==========================================
 
 export const {
   login,
@@ -126,5 +219,9 @@ export const {
   setAddresses,
   restoreAuth,
 } = authSlice.actions;
+
+// ==========================================
+// EXPORT REDUCER
+// ==========================================
 
 export default authSlice.reducer;

@@ -27,6 +27,12 @@ export function useProfile() {
     (state) => state.auth.user
   );
 
+  const isAuthenticated = useAppSelector(
+    (state) => state.auth.isAuthenticated
+  );
+
+  const userId = user?.id;
+
   const [loading, setLoading] =
     useState(false);
 
@@ -36,26 +42,37 @@ export function useProfile() {
   const [error, setError] =
     useState<string | null>(null);
 
-  // Retrieve profile from Supabase
+  // ========================================
+  // FETCH AUTHENTICATED CUSTOMER PROFILE
+  // ========================================
 
   const fetchProfile = useCallback(
-    async (signal?: AbortSignal) => {
+    async (
+      signal?: AbortSignal
+    ): Promise<boolean> => {
+      if (!isAuthenticated || !userId) {
+        return false;
+      }
+
       try {
         setLoading(true);
 
         setError(null);
 
         const profile =
-          await getCustomerProfile();
+          await getCustomerProfile(userId);
 
-        if (signal?.aborted) {
+        if (
+          signal?.aborted ||
+          profile.id !== userId
+        ) {
           return false;
         }
 
-        // Update Redux profile
-
         dispatch(
           updateReduxProfile({
+            id: profile.id,
+
             name: profile.full_name,
 
             email: profile.email,
@@ -67,16 +84,17 @@ export function useProfile() {
         return true;
       } catch (error) {
         if (!signal?.aborted) {
-          console.error(
-            "Profile fetch failed:",
-            error
-          );
-
-          setError(
+          const message =
             error instanceof Error
               ? error.message
-              : "Unable to load profile."
+              : "Unable to load profile.";
+
+          console.error(
+            "Profile fetch failed:",
+            message
           );
+
+          setError(message);
         }
 
         return false;
@@ -86,54 +104,81 @@ export function useProfile() {
         }
       }
     },
-    [dispatch]
+    [
+      dispatch,
+      isAuthenticated,
+      userId,
+    ]
   );
 
-  // Update profile in Supabase
+  // ========================================
+  // UPDATE AUTHENTICATED CUSTOMER PROFILE
+  // ========================================
 
-  const saveProfile = async (
-    profileData: UpdateProfileData
-  ): Promise<boolean> => {
-    try {
-      setSaving(true);
-
-      setError(null);
-
-      const updatedProfile =
-        await updateCustomerProfile(
-          profileData
+  const saveProfile = useCallback(
+    async (
+      profileData: UpdateProfileData
+    ): Promise<boolean> => {
+      if (!isAuthenticated || !userId) {
+        setError(
+          "Please log in to update your profile."
         );
 
-      // Update Redux using database response
+        return false;
+      }
 
-      dispatch(
-        updateReduxProfile({
-          name: updatedProfile.full_name,
+      try {
+        setSaving(true);
 
-          email: updatedProfile.email,
+        setError(null);
 
-          phone: updatedProfile.phone,
-        })
-      );
+        const updatedProfile =
+          await updateCustomerProfile(
+            profileData,
+            userId
+          );
 
-      return true;
-    } catch (error) {
-      console.error(
-        "Profile update failed:",
-        error
-      );
+        if (updatedProfile.id !== userId) {
+          return false;
+        }
 
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Unable to update profile."
-      );
+        dispatch(
+          updateReduxProfile({
+            id: updatedProfile.id,
 
-      return false;
-    } finally {
-      setSaving(false);
-    }
-  };
+            name: updatedProfile.full_name,
+
+            email: updatedProfile.email,
+
+            phone: updatedProfile.phone,
+          })
+        );
+
+        return true;
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Unable to update profile.";
+
+        console.error(
+          "Profile update failed:",
+          message
+        );
+
+        setError(message);
+
+        return false;
+      } finally {
+        setSaving(false);
+      }
+    },
+    [
+      dispatch,
+      isAuthenticated,
+      userId,
+    ]
+  );
 
   return {
     user,

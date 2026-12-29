@@ -11,8 +11,8 @@ import { Provider } from "react-redux";
 import { makeStore, type AppStore } from "./index";
 
 import {
-  restoreAuth,
-  type User,
+  login,
+  logout,
 } from "./slices/authSlice";
 
 import {
@@ -28,26 +28,101 @@ import {
   getCartItems,
 } from "@/services/cart.service";
 
+import {
+  createClient,
+} from "@/lib/supabase/client";
+
+import {
+  mapAuthUser,
+} from "@/services/auth.service";
+
 interface StoreProviderProps {
   children: ReactNode;
 }
 
-const PROFILE_KEY = "shopify_profile";
-
-const AUTH_KEY = "shopify_auth";
+// ==========================================
+// LOCAL ORDER STORAGE
+// ==========================================
 
 const ORDERS_KEY = "shopify_orders";
+
+function getOrdersKey(
+  userId: string | null
+) {
+  return `${ORDERS_KEY}_${userId ?? "guest"}`;
+}
+
+// ==========================================
+// RESTORE SAVED ORDERS
+// ==========================================
+
+function getSavedOrders(
+  userId: string | null
+): Order[] {
+  const savedOrders = localStorage.getItem(
+    getOrdersKey(userId)
+  );
+
+  if (!savedOrders) {
+    return [];
+  }
+
+  const parsedOrders: unknown =
+    JSON.parse(savedOrders);
+
+  if (!Array.isArray(parsedOrders)) {
+    return [];
+  }
+
+  const validOrders: Order[] =
+    parsedOrders.filter(
+      (order) =>
+        order &&
+        typeof order.id === "string" &&
+        Array.isArray(order.items) &&
+        order.items.length > 0 &&
+        order.items.every(
+          (item: {
+            name: string;
+            image: string;
+            price: number;
+            quantity: number;
+          }) =>
+            item &&
+            typeof item.name === "string" &&
+            typeof item.image === "string" &&
+            Number.isFinite(item.price) &&
+            Number.isSafeInteger(
+              item.quantity
+            ) &&
+            item.quantity > 0
+        ) &&
+        typeof order.shippingAddress
+          ?.fullName === "string" &&
+        Number.isFinite(order.subtotal) &&
+        Number.isFinite(order.shipping) &&
+        Number.isFinite(order.total) &&
+        typeof order.createdAt === "string"
+    );
+
+  return validOrders;
+}
+
+// ==========================================
+// REDUX STORE PROVIDER
+// ==========================================
 
 export default function StoreProvider({
   children,
 }: StoreProviderProps) {
-  // Created in the effect, not during render: configureStore calls
-  // Math.random(), which Cache Components forbids during prerendering.
   const [store, setStore] =
     useState<AppStore | null>(null);
 
   const [isReady, setIsReady] =
     useState(false);
+
+  const [authError, setAuthError] =
+    useState("");
 
   const [cartError, setCartError] =
     useState("");
@@ -56,208 +131,287 @@ export default function StoreProvider({
     useState(false);
 
   useEffect(() => {
-    const store = makeStore();
+    // Create Redux store after mounting
+
+    const appStore = makeStore();
+
+    const supabase = createClient();
 
     let isActive = true;
 
-    // Collected synchronously, applied to state after the async load
-    let restoreFailed = false;
+    let currentUserId: string | null = null;
 
-    // Restore existing demo profile
+    let authInitialized = false;
 
-    try {
-      const savedProfile =
-        localStorage.getItem(PROFILE_KEY);
+    let cartRequestId = 0;
 
-      const remembered =
-        localStorage.getItem(AUTH_KEY) === "true";
+    let cartTimer:
+      | ReturnType<typeof setTimeout>
+      | undefined;
 
-      const currentSession =
-        sessionStorage.getItem(AUTH_KEY) === "true";
+    let restoringOrders = false;
 
-      if (savedProfile) {
-        const user: User = JSON.parse(savedProfile);
+    let previousOrders =
+      appStore.getState().orders.orders;
 
-        if (
-          typeof user.name === "string" &&
-          typeof user.email === "string" &&
-          typeof user.phone === "string"
-        ) {
-          store.dispatch(
-            restoreAuth({
-              user,
+    // ==========================================
+    // RESTORE USER-SPECIFIC LOCAL ORDERS
+    // ==========================================
 
-              isAuthenticated:
-                remembered || currentSession,
+    const restoreUserOrders = (
+      userId: string | null
+    ) => {
+      restoringOrders = true;
 
-              rememberMe: remembered,
-            })
-          );
+      try {
+        const savedOrders =
+          getSavedOrders(userId);
+
+        appStore.dispatch(
+          restoreOrders(savedOrders)
+        );
+      } catch (error) {
+        console.error(
+          "Order restore error:",
+          error
+        );
+
+        appStore.dispatch(
+          restoreOrders([])
+        );
+
+        if (isActive) {
+          setStorageError(true);
         }
+      } finally {
+        previousOrders =
+          appStore.getState().orders.orders;
+
+        restoringOrders = false;
       }
-    } catch (error) {
-      console.error(
-        "Profile restore error:",
-        error
-      );
+    };
 
-      restoreFailed = true;
-    }
+    // ==========================================
+    // RETRIEVE CART FROM SUPABASE
+    // ==========================================
 
-    // Restore existing local orders
-
-    try {
-      const savedOrders =
-        localStorage.getItem(ORDERS_KEY);
-
-      if (savedOrders) {
-        const parsedOrders: unknown =
-          JSON.parse(savedOrders);
-
-        if (Array.isArray(parsedOrders)) {
-          const validOrders: Order[] =
-            parsedOrders.filter(
-              (order) =>
-                order &&
-                typeof order.id === "string" &&
-                Array.isArray(order.items) &&
-                order.items.length > 0 &&
-                order.items.every(
-                  (item: {
-                    name: string;
-                    image: string;
-                    price: number;
-                    quantity: number;
-                  }) =>
-                    item &&
-                    typeof item.name === "string" &&
-                    typeof item.image === "string" &&
-                    Number.isFinite(item.price) &&
-                    Number.isSafeInteger(
-                      item.quantity
-                    ) &&
-                    item.quantity > 0
-                ) &&
-                typeof order.shippingAddress
-                  ?.fullName === "string" &&
-                Number.isFinite(order.subtotal) &&
-                Number.isFinite(order.shipping) &&
-                Number.isFinite(order.total) &&
-                typeof order.createdAt === "string"
-            );
-
-          store.dispatch(
-            restoreOrders(validOrders)
-          );
-        }
-      }
-    } catch (error) {
-      console.error(
-        "Order restore error:",
-        error
-      );
-
-      restoreFailed = true;
-    }
-
-    // Retrieve cart directly from Supabase
-
-    const initializeCart = async () => {
+    const initializeCart = async (
+      requestId: number
+    ) => {
       try {
         const cartItems =
           await getCartItems();
 
-        if (isActive) {
-          store.dispatch(
-            restoreCart(cartItems)
-          );
+        if (
+          !isActive ||
+          requestId !== cartRequestId
+        ) {
+          return;
         }
+
+        appStore.dispatch(
+          restoreCart(cartItems)
+        );
+
+        setCartError("");
+
       } catch (error) {
         console.error(
           "Supabase cart error:",
           error
         );
 
-        if (isActive) {
+        if (
+          isActive &&
+          requestId === cartRequestId
+        ) {
           setCartError(
             "Unable to load the shopping cart."
           );
         }
       } finally {
-        if (isActive) {
-          if (restoreFailed) {
-            setStorageError(true);
-          }
-
-          setStore(store);
+        if (
+          isActive &&
+          requestId === cartRequestId
+        ) {
+          setStore(appStore);
 
           setIsReady(true);
         }
       }
     };
 
-    initializeCart();
+    // ==========================================
+    // SCHEDULE CART LOADING
+    // ==========================================
 
-    // Persist demo profile and orders only
+    const scheduleCartLoad = () => {
+      const requestId = ++cartRequestId;
 
-    const unsubscribe = store.subscribe(() => {
-      const { auth, orders } =
-        store.getState();
+      if (cartTimer !== undefined) {
+        clearTimeout(cartTimer);
+      }
 
-      try {
-        if (auth.user) {
-          localStorage.setItem(
-            PROFILE_KEY,
-            JSON.stringify(auth.user)
-          );
+      setCartError("");
+
+      cartTimer = setTimeout(() => {
+        if (isActive) {
+          void initializeCart(requestId);
+        }
+      }, 0);
+    };
+
+    // ==========================================
+    // PERSIST REDUX ORDERS
+    // ==========================================
+
+    const unsubscribeStore =
+      appStore.subscribe(() => {
+        if (
+          !isActive ||
+          !authInitialized ||
+          restoringOrders
+        ) {
+          return;
         }
 
-        if (auth.isAuthenticated) {
-          if (auth.rememberMe) {
-            localStorage.setItem(
-              AUTH_KEY,
-              "true"
+        const { orders } =
+          appStore.getState();
+
+        // Save only when orders change
+
+        if (orders.orders === previousOrders) {
+          return;
+        }
+
+        previousOrders = orders.orders;
+
+        try {
+          localStorage.setItem(
+            getOrdersKey(currentUserId),
+            JSON.stringify(orders.orders)
+          );
+
+          setStorageError(false);
+
+        } catch (error) {
+          console.error(
+            "Order storage error:",
+            error
+          );
+
+          setStorageError(true);
+        }
+      });
+
+    // ==========================================
+    // SUPABASE AUTHENTICATION LISTENER
+    // ==========================================
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(
+      (_event, session) => {
+        if (!isActive) {
+          return;
+        }
+
+        try {
+          const nextUserId =
+            session?.user?.id ?? null;
+
+          const userChanged =
+            !authInitialized ||
+            currentUserId !== nextUserId;
+
+          currentUserId = nextUserId;
+
+          setAuthError("");
+
+          // Authenticated user
+
+          if (session?.user) {
+            const user = mapAuthUser(
+              session.user
             );
 
-            sessionStorage.removeItem(
-              AUTH_KEY
+            appStore.dispatch(
+              login({
+                user,
+                rememberMe: true,
+              })
             );
+
           } else {
-            sessionStorage.setItem(
-              AUTH_KEY,
-              "true"
-            );
+            // Guest or logged-out user
 
-            localStorage.removeItem(
-              AUTH_KEY
+            appStore.dispatch(
+              logout()
             );
           }
-        } else {
-          localStorage.removeItem(AUTH_KEY);
 
-          sessionStorage.removeItem(AUTH_KEY);
+          // Restore orders and cart on
+          // initial load or account change
+
+          if (userChanged) {
+            restoreUserOrders(
+              currentUserId
+            );
+
+            appStore.dispatch(
+              restoreCart([])
+            );
+
+            authInitialized = true;
+
+            scheduleCartLoad();
+          }
+
+        } catch (error) {
+          console.error(
+            "Authentication session error:",
+            error
+          );
+
+          if (isActive) {
+            appStore.dispatch(
+              logout()
+            );
+
+            setAuthError(
+              "Unable to restore your login session."
+            );
+
+            setStore(appStore);
+
+            setIsReady(true);
+          }
         }
-
-        localStorage.setItem(
-          ORDERS_KEY,
-          JSON.stringify(orders.orders)
-        );
-      } catch (error) {
-        console.error(
-          "Local storage error:",
-          error
-        );
-
-        setStorageError(true);
       }
-    });
+    );
+
+    // ==========================================
+    // CLEANUP
+    // ==========================================
 
     return () => {
       isActive = false;
 
-      unsubscribe();
+      cartRequestId++;
+
+      if (cartTimer !== undefined) {
+        clearTimeout(cartTimer);
+      }
+
+      subscription.unsubscribe();
+
+      unsubscribeStore();
     };
   }, []);
+
+  // ==========================================
+  // INITIAL APPLICATION LOADING
+  // ==========================================
 
   if (!isReady || !store) {
     return (
@@ -271,8 +425,36 @@ export default function StoreProvider({
     );
   }
 
+  // ==========================================
+  // APPLICATION PROVIDER
+  // ==========================================
+
   return (
     <Provider store={store}>
+
+      {/* Authentication Error */}
+
+      {authError && (
+        <div
+          role="alert"
+          className="bg-red-50 p-4 text-center text-red-700"
+        >
+          {authError}
+
+          <button
+            type="button"
+            onClick={() =>
+              window.location.reload()
+            }
+            className="ml-3 font-semibold underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Shopping Cart Error */}
+
       {cartError && (
         <div
           role="alert"
@@ -292,17 +474,21 @@ export default function StoreProvider({
         </div>
       )}
 
+      {/* Local Storage Error */}
+
       {storageError && (
         <div
           role="alert"
           className="bg-amber-100 p-3 text-center text-sm text-amber-900"
         >
-          Local profile or order storage is
-          unavailable.
+          Local order storage is unavailable.
         </div>
       )}
 
+      {/* Application Pages */}
+
       {children}
+
     </Provider>
   );
 }

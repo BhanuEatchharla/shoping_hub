@@ -6,6 +6,10 @@ import {
   useState,
 } from "react";
 
+import { useStore } from "react-redux";
+
+import type { AppStore } from "@/store";
+
 import {
   useAppDispatch,
   useAppSelector,
@@ -28,9 +32,19 @@ import {
 export function useAddresses() {
   const dispatch = useAppDispatch();
 
+  const store = useStore<
+    ReturnType<AppStore["getState"]>
+  >();
+
   const user = useAppSelector(
     (state) => state.auth.user
   );
+
+  const isAuthenticated = useAppSelector(
+    (state) => state.auth.isAuthenticated
+  );
+
+  const userId = user?.id;
 
   const addresses = user?.addresses ?? [];
 
@@ -45,19 +59,59 @@ export function useAddresses() {
 
   const busyRef = useRef(false);
 
-  // Retrieve saved addresses
+  const requestIdRef = useRef(0);
+
+  // ========================================
+  // CHECK CURRENT CUSTOMER
+  // ========================================
+
+  const isCurrentUser = useCallback(
+    (id: string) => {
+      const auth = store.getState().auth;
+
+      return (
+        auth.isAuthenticated &&
+        auth.user?.id === id
+      );
+    },
+    [store]
+  );
+
+  // ========================================
+  // FETCH CUSTOMER ADDRESSES
+  // ========================================
 
   const fetchAddresses = useCallback(
-    async (signal?: AbortSignal) => {
+    async (
+      signal?: AbortSignal
+    ): Promise<boolean> => {
+      if (
+        !isAuthenticated ||
+        !userId ||
+        signal?.aborted
+      ) {
+        return false;
+      }
+
+      const requestId =
+        ++requestIdRef.current;
+
       try {
         setLoading(true);
 
         setError(null);
 
         const data =
-          await getCustomerAddresses();
+          await getCustomerAddresses(
+            userId,
+            signal
+          );
 
-        if (signal?.aborted) {
+        if (
+          signal?.aborted ||
+          !isCurrentUser(userId) ||
+          requestId !== requestIdRef.current
+        ) {
           return false;
         }
 
@@ -65,99 +119,203 @@ export function useAddresses() {
 
         return true;
       } catch (error) {
-        if (!signal?.aborted) {
-          setError(
+        if (
+          !signal?.aborted &&
+          isCurrentUser(userId) &&
+          requestId === requestIdRef.current
+        ) {
+          const message =
             error instanceof Error
               ? error.message
-              : "Unable to load addresses."
+              : "Unable to load addresses.";
+
+          console.error(
+            "Address fetch failed:",
+            message
           );
+
+          setError(message);
         }
 
         return false;
       } finally {
-        if (!signal?.aborted) {
+        if (
+          requestId === requestIdRef.current
+        ) {
           setLoading(false);
         }
       }
     },
-    [dispatch]
+    [
+      dispatch,
+      isAuthenticated,
+      userId,
+      isCurrentUser,
+    ]
   );
 
-  // Common database operation handler
+  // ========================================
+  // COMMON DATABASE OPERATION
+  // ========================================
 
-  const executeOperation = async (
-    operation: () => Promise<Address[]>
-  ): Promise<boolean> => {
-    if (busyRef.current) return false;
+  const executeOperation = useCallback(
+    async (
+      operation: (
+        currentUserId: string
+      ) => Promise<Address[]>
+    ): Promise<boolean> => {
+      if (
+        !isAuthenticated ||
+        !userId ||
+        !isCurrentUser(userId)
+      ) {
+        setError(
+          "Please log in to manage addresses."
+        );
 
-    busyRef.current = true;
+        return false;
+      }
 
-    setSaving(true);
+      if (busyRef.current) {
+        return false;
+      }
 
+      busyRef.current = true;
+
+      requestIdRef.current += 1;
+
+      setLoading(false);
+
+      setSaving(true);
+
+      setError(null);
+
+      try {
+        const updatedAddresses =
+          await operation(userId);
+
+        if (!isCurrentUser(userId)) {
+          return false;
+        }
+
+        requestIdRef.current += 1;
+
+        setLoading(false);
+
+        dispatch(
+          setAddresses(updatedAddresses)
+        );
+
+        return true;
+      } catch (error) {
+        if (isCurrentUser(userId)) {
+          const message =
+            error instanceof Error
+              ? error.message
+              : "Address operation failed.";
+
+          console.error(
+            "Address operation failed:",
+            message
+          );
+
+          setError(message);
+        }
+
+        return false;
+      } finally {
+        busyRef.current = false;
+
+        setSaving(false);
+      }
+    },
+    [
+      dispatch,
+      isAuthenticated,
+      userId,
+      isCurrentUser,
+    ]
+  );
+
+  // ========================================
+  // ADD ADDRESS
+  // ========================================
+
+  const addAddress = useCallback(
+    (address: AddressInput) => {
+      return executeOperation(
+        (currentUserId) =>
+          createCustomerAddress(
+            address,
+            currentUserId
+          )
+      );
+    },
+    [executeOperation]
+  );
+
+  // ========================================
+  // EDIT ADDRESS
+  // ========================================
+
+  const editAddress = useCallback(
+    (
+      id: string,
+      address: AddressInput
+    ) => {
+      return executeOperation(
+        (currentUserId) =>
+          updateCustomerAddress(
+            id,
+            address,
+            currentUserId
+          )
+      );
+    },
+    [executeOperation]
+  );
+
+  // ========================================
+  // DELETE ADDRESS
+  // ========================================
+
+  const removeAddress = useCallback(
+    (id: string) => {
+      return executeOperation(
+        (currentUserId) =>
+          deleteCustomerAddress(
+            id,
+            currentUserId
+          )
+      );
+    },
+    [executeOperation]
+  );
+
+  // ========================================
+  // SET DEFAULT ADDRESS
+  // ========================================
+
+  const makeDefaultAddress = useCallback(
+    (id: string) => {
+      return executeOperation(
+        (currentUserId) =>
+          setCustomerDefaultAddress(
+            id,
+            currentUserId
+          )
+      );
+    },
+    [executeOperation]
+  );
+
+  // ========================================
+  // CLEAR ERROR
+  // ========================================
+
+  const clearError = useCallback(() => {
     setError(null);
-
-    try {
-      const updatedAddresses =
-        await operation();
-
-      dispatch(
-        setAddresses(updatedAddresses)
-      );
-
-      return true;
-    } catch (error) {
-      setError(
-        error instanceof Error
-          ? error.message
-          : "Address operation failed."
-      );
-
-      return false;
-    } finally {
-      busyRef.current = false;
-
-      setSaving(false);
-    }
-  };
-
-  // Add address
-
-  const addAddress = (
-    address: AddressInput
-  ) => {
-    return executeOperation(() =>
-      createCustomerAddress(address)
-    );
-  };
-
-  // Edit address
-
-  const editAddress = (
-    id: string,
-    address: AddressInput
-  ) => {
-    return executeOperation(() =>
-      updateCustomerAddress(id, address)
-    );
-  };
-
-  // Delete address
-
-  const removeAddress = (id: string) => {
-    return executeOperation(() =>
-      deleteCustomerAddress(id)
-    );
-  };
-
-  // Set default address
-
-  const makeDefaultAddress = (
-    id: string
-  ) => {
-    return executeOperation(() =>
-      setCustomerDefaultAddress(id)
-    );
-  };
+  }, []);
 
   return {
     addresses,
@@ -169,6 +327,6 @@ export function useAddresses() {
     editAddress,
     removeAddress,
     makeDefaultAddress,
-    clearError: () => setError(null),
+    clearError,
   };
 }

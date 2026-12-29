@@ -1,6 +1,5 @@
 import Image from "next/image";
 import Link from "next/link";
-import { cacheLife } from "next/cache";
 
 import {
   ArrowUp,
@@ -17,8 +16,6 @@ import {
 import NewsletterForm from "./NewsletterForm";
 
 async function getCurrentYear() {
-  "use cache";
-  cacheLife("max");
   return new Date().getFullYear();
 }
 

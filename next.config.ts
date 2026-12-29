@@ -4,15 +4,11 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentFeedback: true,
-    // StoreProvider restores all state from browser storage and doesn't
-    // render routes on the server, so no segment can be validated for
-    // instant navigation. Validate only segments that export `instant`.
-    instantInsights: {
-      validationLevel: "manual-warning",
-    },
   },
-  cacheComponents: true,
-  partialPrefetching: true,
+  // Cache Components (and Partial Prefetching, which requires it) are disabled:
+  // on Cloudflare Workers (OpenNext) they make every request hang, and the
+  // runtime kills it with Error 1101.
+  // Re-enable once https://github.com/opennextjs/opennextjs-cloudflare/pull/1318 lands.
   turbopack: {
     rules: {
       "*.css": {
